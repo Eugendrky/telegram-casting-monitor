@@ -5,7 +5,7 @@
     "dockerfilePath": "Dockerfile.webpilot"
   },
   "deploy": {
-    "startCommand": "tini -s -- python -c \"import os; from http.server import BaseHTTPRequestHandler, HTTPServer; Handler = type('PausedBot', (BaseHTTPRequestHandler,), {'do_GET': lambda self: self.send_error(200, 'Paused') if self.path == '/healthz' else self.send_error(503, 'Paused')}); HTTPServer(('', int(os.environ.get('PORT', '8080'))), Handler).serve_forever()\"",
+    "startCommand": "tini -s -- python -m app.paused_commands",
     "restartPolicyType": "ON_FAILURE",
     "restartPolicyMaxRetries": 3
   }
