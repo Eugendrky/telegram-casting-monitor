@@ -409,6 +409,15 @@ class Database:
     def close(self):
         self.connection.close()
 
+    def collection_paused(self) -> bool:
+        return self.connection.execute(
+            "SELECT 1 FROM meta WHERE key='collection_paused' AND value='1'"
+        ).fetchone() is not None
+
+    def pause_collection(self):
+        with self.connection:
+            self.connection.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('collection_paused','1')")
+
     def cursor(self) -> int:
         row = self.connection.execute("SELECT value FROM meta WHERE key='update_id'").fetchone()
         return int(row[0]) if row else 0

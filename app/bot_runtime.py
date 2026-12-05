@@ -56,7 +56,7 @@ GROUP_ACCESS = (
     "Затем владелец бота включает источник. Так бот получает новые объявления.\n\n"
     "По одной ссылке-приглашению бот прочитать группу не может."
 )
-ADMIN_HELP = ("\n\nДля администратора: /admin, /addsource "
+ADMIN_HELP = ("\n\nДля владельца: /stop (остановить сбор и рассылку для всех).\nДля администратора: /admin, /addsource "
               "(со ссылкой на канал), /publicstatus.")
 
 def link_for(chat: dict, message_id: int) -> str | None:
@@ -719,11 +719,22 @@ class Receiver:
                 else:
                     self.db.mark_delivery(uid,chat_id,message_id,"pending",str(exc.code))
 
+def owner_stop(update, owner):
+    message = update.get("message") or {}
+    chat = message.get("chat") or {}
+    return (owner > 0 and chat.get("type") == "private" and chat.get("id") == owner
+            and (message.get("from") or {}).get("id") == owner
+            and (message.get("text") or "").strip().lower() == "/stop")
+
+
 async def run():
     token=os.getenv("BOT_TOKEN","").strip()
     owner=int(os.getenv("BOT_OWNER_ID","0") or "0")
     path=Path(os.getenv("SQLITE_PATH","/data/castings.db"))
     db=Database(path)
+    if db.collection_paused():
+        db.close()
+        return True
     # Owner-supplied initial public sources. Existing approval/settings persist.
     for name in (*PUBLIC_CATALOG, "castingiot4000r", "moscowfilms", "kinocekh"):
         if not any(item[5] == name for item in db.sources()):
@@ -777,6 +788,11 @@ async def run():
         while True:
             try:
                 updates=await asyncio.to_thread(api.get_updates,db.cursor()+1)
+                # Give the stop command priority over queued posts and the delivery flush.
+                if any(owner_stop(update, owner) for update in updates):
+                    db.pause_collection()
+                    db.advance(max(update["update_id"] for update in updates))
+                    return "stopped"
                 for update in updates:
                     try:
                         handled=False
@@ -1145,6 +1161,22 @@ async def run():
 def main():
     logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    asyncio.run(run())
+    paused = asyncio.run(run())
+    if paused:
+        if paused == "stopped":
+            try:
+                BotAPI(os.environ["BOT_TOKEN"]).send(int(os.environ["BOT_OWNER_ID"]),
+                    "Сбор и рассылка кастингов остановлены для всех подписчиков.")
+            except Exception:
+                log.exception("Could not acknowledge owner stop")
+        # All workers, including executor threads, have stopped before this point.
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class PausedHealth(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200 if self.path == "/healthz" else 503)
+                self.end_headers()
+
+        HTTPServer(("", int(os.getenv("PORT", "8080"))), PausedHealth).serve_forever()
 
 if __name__=="__main__":main()
